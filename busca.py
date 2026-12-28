@@ -1,5 +1,5 @@
-"""Robô da Missão Patagônia: busca preços no Google Voos (via SerpApi), gera a página e envia o resumo."""
-import csv, html, json, os, smtplib, sys, urllib.parse, urllib.request
+"""Robô da Missão Patagônia: busca preços no Google Voos (via SerpApi), atualiza o site e envia o resumo."""
+import csv, json, os, smtplib, sys, urllib.parse, urllib.request
 from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 
@@ -9,7 +9,7 @@ FIM = date(2027, 9, 20)
 SAIDAS = [date(2027, 8, 31), date(2027, 8, 20), date(2027, 8, 24), date(2027, 8, 27), date(2027, 9, 3),
           date(2027, 9, 7), date(2027, 9, 10), date(2027, 9, 14), date(2027, 9, 17), date(2027, 9, 20)]
 BUE = "AEP,EZE"
-HIST, PAGINA = "data/historico.csv", "docs/index.html"
+HIST, DADOS = "data/historico.csv", "docs/dados.json"
 CAMPOS = ["dia", "rota", "ida", "volta", "preco", "link"]
 
 
@@ -76,19 +76,18 @@ def reais(v):
     return "R$ " + f"{float(v):,.0f}".replace(",", ".")
 
 
-def pagina(linhas, falhas):
-    corpo = "".join(
-        f"<tr><td>{html.escape(r)}</td><td><a href='{html.escape(l['link'])}'>{reais(l['preco'])}</a></td>"
-        f"<td>{br(l['ida'])}</td><td>{br(l['volta'])}</td><td>{br(l['dia'])}</td></tr>"
-        for r, l in sorted(melhores(linhas).items()))
-    aviso = f"<p>Falharam hoje: {html.escape(', '.join(falhas))}</p>" if falhas else ""
-    return ("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
-            "<title>Missão Patagônia</title><style>body{font-family:sans-serif;margin:16px}table{border-collapse:collapse}"
-            "td,th{border:1px solid #ccc;padding:6px 10px}</style><h1>Missão Patagônia</h1>"
-            f"<p>Atualizado em {HOJE:%d/%m/%Y}. Preços por pessoa, sem conferir bagagem.</p>{aviso}"
-            "<div style='overflow-x:auto'><table><tr><th>Rota</th><th>Menor preço</th><th>Ida</th><th>Volta</th>"
-            f"<th>Visto em</th></tr>{corpo}</table></div>"
-            "<p>Histórico completo em data/historico.csv no repositório.</p></html>")
+def dados(linhas, falhas):
+    """Gera o arquivo que o site lê."""
+    m = melhores(linhas)
+    def datas(l):
+        return br(l["ida"]) + (f" a {br(l['volta'])}" if l["volta"] else "")
+    precos = [dict(data=l["dia"], item=f"{r}, {datas(l)}", preco=float(l["preco"]), moeda="R$",
+                   fonte="Google Voos", link=l["link"]) for r, l in sorted(m.items())]
+    chaves = {"voos": "Ida El Calafate, volta Ushuaia", "voosfte": "Recife-El Calafate ida e volta",
+              "interno": "El Calafate-Ushuaia só ida"}
+    auto = {k: dict(preco=float(m[r]["preco"]), moeda="R$", data=m[r]["dia"], fonte="Google Voos, " + datas(m[r]))
+            for k, r in chaves.items() if r in m}
+    return {"precos": precos, "auto": auto, "falhas": falhas}
 
 
 def resumo(novas, antigas, falhas):
@@ -147,8 +146,8 @@ def main():
         if not existe:
             w.writeheader()
         w.writerows(novas)
-    with open(PAGINA, "w", encoding="utf-8") as f:
-        f.write(pagina(ler(), falhas))
+    with open(DADOS, "w", encoding="utf-8") as f:
+        json.dump(dados(ler(), falhas), f, ensure_ascii=False)
     enviar(*resumo(novas, antigas, falhas))
 
 
